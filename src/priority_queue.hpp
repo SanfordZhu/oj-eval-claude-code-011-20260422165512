@@ -6,75 +6,150 @@
 #include "exceptions.hpp"
 
 namespace sjtu {
-/**
- * @brief a container like std::priority_queue which is a heap internal.
- * **Exception Safety**: The `Compare` operation might throw exceptions for certain data.
- * In such cases, any ongoing operation should be terminated, and the priority queue should be restored to its original state before the operation began.
- */
+
 template<typename T, class Compare = std::less<T>>
 class priority_queue {
+	struct Node {
+		T val;
+		Node *left;
+		Node *right;
+		int npl;
+		Node(const T &v) : val(v), left(nullptr), right(nullptr), npl(1) {}
+	};
+
+	Node *root = nullptr;
+	size_t sz = 0;
+	Compare comp;
+
+	static int getNPL(Node *x) { return x ? x->npl : 0; }
+
+	Node *clone(Node *x) {
+		if (!x) return nullptr;
+		Node *y = new Node(x->val);
+		y->left = clone(x->left);
+		y->right = clone(x->right);
+		y->npl = x->npl;
+		return y;
+	}
+
+	void destroy(Node *x) {
+		if (!x) return;
+		destroy(x->left);
+		destroy(x->right);
+		delete x;
+	}
+
+	Node *merge_roots(Node *a, Node *b) {
+		if (!a) return b;
+		if (!b) return a;
+		int cap = 8, n = 0;
+		Node **sel = new Node*[cap];
+		Node *A = a, *B = b;
+		try {
+			while (A && B) {
+				bool chooseB = false;
+				if (comp(A->val, B->val)) chooseB = true; // max-heap: pick larger as parent
+				if (chooseB) { Node *tmp = A; A = B; B = tmp; }
+				if (n == cap) {
+					int newCap = cap * 2;
+					Node **nsel = new Node*[newCap];
+					for (int i = 0; i < n; ++i) nsel[i] = sel[i];
+					delete [] sel;
+					sel = nsel; cap = newCap;
+				}
+				sel[n++] = A;
+				A = A->right; // next: merge(A->right, B)
+			}
+		} catch (...) {
+			delete [] sel;
+			throw sjtu::runtime_error();
+		}
+		Node *result = A ? A : B;
+		for (int i = n - 1; i >= 0; --i) {
+			Node *node = sel[i];
+			node->right = result;
+			int ln = getNPL(node->left);
+			int rn = getNPL(node->right);
+			if (ln < rn) { Node *tmp = node->left; node->left = node->right; node->right = tmp; rn = getNPL(node->right); }
+			node->npl = rn + 1;
+			result = node;
+		}
+		delete [] sel;
+		return result;
+	}
+
 public:
-	/**
-	 * @brief default constructor
-	 */
-	priority_queue() {}
+	priority_queue() : root(nullptr), sz(0), comp(Compare()) {}
 
-	/**
-	 * @brief copy constructor
-	 * @param other the priority_queue to be copied
-	 */
-	priority_queue(const priority_queue &other) {}
+	priority_queue(const priority_queue &other) : root(nullptr), sz(other.sz), comp(other.comp) {
+		root = clone(other.root);
+	}
 
-	/**
-	 * @brief deconstructor
-	 */
-	~priority_queue() {}
+	~priority_queue() { destroy(root); root = nullptr; sz = 0; }
 
-	/**
-	 * @brief Assignment operator
-	 * @param other the priority_queue to be assigned from
-	 * @return a reference to this priority_queue after assignment
-	 */
-	priority_queue &operator=(const priority_queue &other) {}
+	priority_queue &operator=(const priority_queue &other) {
+		if (this == &other) return *this;
+		Node *newRoot = clone(other.root);
+		destroy(root);
+		root = newRoot;
+		sz = other.sz;
+		comp = other.comp;
+		return *this;
+	}
 
-	/**
-	 * @brief get the top element of the priority queue.
-	 * @return a reference of the top element.
-	 * @throws container_is_empty if empty() returns true
-	 */
-	const T & top() const {}
+	const T & top() const {
+		if (!root) throw container_is_empty();
+		return root->val;
+	}
 
-	/**
-	 * @brief push new element to the priority queue.
-	 * @param e the element to be pushed
-	 */
-	void push(const T &e) {}
+	void push(const T &e) {
+		Node *nnode = new Node(e);
+		try {
+			root = merge_roots(root, nnode);
+			++sz;
+		} catch (sjtu::runtime_error) {
+			delete nnode;
+			throw;
+		} catch (...) {
+			delete nnode;
+			throw sjtu::runtime_error();
+		}
+	}
 
-	/**
-	 * @brief delete the top element from the priority queue.
-	 * @throws container_is_empty if empty() returns true
-	 */
-	void pop() {}
+	void pop() {
+		if (!root) throw container_is_empty();
+		Node *old = root;
+		Node *L = old->left;
+		Node *R = old->right;
+		try {
+			Node *nr = merge_roots(L, R);
+			root = nr;
+			delete old;
+			--sz;
+		} catch (sjtu::runtime_error) {
+			throw;
+		} catch (...) {
+			throw sjtu::runtime_error();
+		}
+	}
 
-	/**
-	 * @brief return the number of elements in the priority queue.
-	 * @return the number of elements.
-	 */
-	size_t size() const {}
+	size_t size() const { return sz; }
 
-	/**
-	 * @brief check if the container is empty.
-	 * @return true if it is empty, false otherwise.
-	 */
-	bool empty() const {}
+	bool empty() const { return sz == 0; }
 
-	/**
-	 * @brief merge another priority_queue into this one.
-	 * The other priority_queue will be cleared after merging.
-	 * The complexity is at most O(logn).
-	 * @param other the priority_queue to be merged.
-	 */
-	void merge(priority_queue &other) {}
+	void merge(priority_queue &other) {
+		if (this == &other) return;
+		try {
+			root = merge_roots(root, other.root);
+			sz += other.sz;
+			other.root = nullptr;
+			other.sz = 0;
+		} catch (sjtu::runtime_error) {
+			throw;
+		} catch (...) {
+			throw sjtu::runtime_error();
+		}
+	}
 };
 
 }
